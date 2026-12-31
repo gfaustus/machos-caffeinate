@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         menu.delegate = self
+        menu.autoenablesItems = false
         statusItem.menu = menu
         statusItem.button?.toolTip = "KeepAlive"
         controller.onStateChange = { [weak self] in
@@ -56,8 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(chargerSleepActionItem())
+        menu.addItem(closedLidActionItem())
 
-        if let lastError = controller.lastError {
+        if let lastError = controller.sleepSettingError ?? controller.lastError {
             menu.addItem(.separator())
             let errorItem = statusItem(title: "Error: \(lastError)", symbol: "exclamationmark.triangle.fill")
             errorItem.toolTip = lastError
@@ -138,7 +140,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isDisabled = controller.state.chargerSleepDisabled == true
         let title = isDisabled ? "Re-enable Charger Sleep (Admin)" : "Disable Charger Sleep (Admin)"
         let actionItem = item(title: title, symbol: isDisabled ? "lock.open.fill" : "lock.fill", action: #selector(toggleChargerSleep))
-        actionItem.isEnabled = !controller.isChangingChargerSleep && controller.state.chargerSleepDisabled != nil
+        actionItem.isEnabled = !controller.isChangingSleepSetting && controller.state.chargerSleepDisabled != nil
+        return actionItem
+    }
+
+    private func closedLidActionItem() -> NSMenuItem {
+        let isDisabled = controller.state.systemSleepDisabled
+        let title = isDisabled == nil ? "Keep Awake With Lid Closed (Status Unknown)" : "Keep Awake With Lid Closed (Admin)"
+        let actionItem = item(title: title, symbol: "wifi", action: #selector(toggleClosedLidAwake))
+        actionItem.state = isDisabled == true ? .on : .off
+        actionItem.isEnabled = !controller.isChangingSleepSetting && isDisabled != nil
+        actionItem.toolTip = "Keeps the Mac awake on battery and charger. Turn off to restore normal system sleep."
         return actionItem
     }
 
@@ -172,7 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateStatusIcon() {
-        let active = controller.appCaffeinateIsActive || controller.state.chargerSleepDisabled == true
+        let active = controller.appCaffeinateIsActive
+            || controller.state.chargerSleepDisabled == true
+            || controller.state.systemSleepDisabled == true
         let symbol = active ? "cup.and.saucer.fill" : "cup.and.saucer"
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "KeepAlive")
         statusItem.button?.image?.isTemplate = true
@@ -211,7 +225,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleChargerSleep() {
         guard let isDisabled = controller.state.chargerSleepDisabled else { return }
-        controller.setChargerSleepDisabled(!isDisabled)
+        controller.setSleepDisabled(!isDisabled, for: .chargerIdle)
+    }
+
+    @objc private func toggleClosedLidAwake() {
+        guard let isDisabled = controller.state.systemSleepDisabled else { return }
+        controller.setSleepDisabled(!isDisabled, for: .system)
     }
 
     @objc private func refresh() {

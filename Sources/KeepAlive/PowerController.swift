@@ -31,6 +31,18 @@ enum KeepAliveDuration: Equatable {
     }
 }
 
+enum SleepSetting {
+    case chargerIdle
+    case system
+
+    func pmsetArguments(disabled: Bool) -> [String] {
+        switch self {
+        case .chargerIdle: ["-c", "sleep", disabled ? "0" : "1"]
+        case .system: ["-a", "disablesleep", disabled ? "1" : "0"]
+        }
+    }
+}
+
 @MainActor
 final class PowerController {
     var onStateChange: (() -> Void)?
@@ -42,7 +54,8 @@ final class PowerController {
     )
     private(set) var caffeinateProcess: Process?
     private(set) var lastError: String?
-    private(set) var isChangingChargerSleep = false
+    private(set) var sleepSettingError: String?
+    private(set) var isChangingSleepSetting = false
     private(set) var selectedFlags: Set<CaffeinateFlag> = [.display, .idleSystem]
 
     private var refreshTimer: Timer?
@@ -68,20 +81,26 @@ final class PowerController {
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let customResult = Self.run("/usr/bin/pmset", arguments: ["-g", "custom"])
+            let liveResult = Self.run("/usr/bin/pmset", arguments: ["-g", "live"])
             let assertionResult = Self.run("/usr/bin/pmset", arguments: ["-g", "assertions"])
 
             Task { @MainActor in
                 guard let self else { return }
                 self.refreshInProgress = false
+                let systemSleepDisabled = liveResult.status == 0
+                    ? PowerStateParser.systemSleepDisabled(from: liveResult.output)
+                    : nil
 
                 if customResult.status == 0, assertionResult.status == 0 {
                     self.state = PowerState(
                         chargerSleepMinutes: PowerStateParser.chargerSleepMinutes(from: customResult.output),
+                        systemSleepDisabled: systemSleepDisabled,
                         assertions: PowerStateParser.assertions(from: assertionResult.output),
                         caffeinateProcessIDs: PowerStateParser.caffeinateProcessIDs(from: assertionResult.output)
                     )
                     self.lastError = nil
                 } else {
+                    self.state.systemSleepDisabled = systemSleepDisabled
                     let detail = customResult.status != 0 ? customResult.output : assertionResult.output
                     self.lastError = detail.isEmpty ? "Unable to read power state." : detail
                 }
@@ -149,22 +168,23 @@ final class PowerController {
         }
     }
 
-    func setChargerSleepDisabled(_ disabled: Bool) {
-        guard !isChangingChargerSleep else { return }
-        isChangingChargerSleep = true
+    func setSleepDisabled(_ disabled: Bool, for setting: SleepSetting) {
+        guard !isChangingSleepSetting else { return }
+        isChangingSleepSetting = true
+        sleepSettingError = nil
         onStateChange?()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let value = disabled ? 0 : 1
-            let source = "do shell script \"/usr/bin/pmset -c sleep \(value)\" with administrator privileges"
+            let arguments = setting.pmsetArguments(disabled: disabled).joined(separator: " ")
+            let source = "do shell script \"/usr/bin/pmset \(arguments)\" with administrator privileges"
             let result = Self.run("/usr/bin/osascript", arguments: ["-e", source])
 
             Task { @MainActor in
                 guard let self else { return }
-                self.isChangingChargerSleep = false
+                self.isChangingSleepSetting = false
                 if result.status != 0, !result.output.contains("(-128)") {
-                    self.lastError = result.output.isEmpty
-                        ? "Unable to change the charger sleep setting."
+                    self.sleepSettingError = result.output.isEmpty
+                        ? "Unable to change the sleep setting."
                         : result.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 self.refresh()

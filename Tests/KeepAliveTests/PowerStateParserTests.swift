@@ -27,6 +27,42 @@ final class PowerStateParserTests: XCTestCase {
         XCTAssertNil(PowerStateParser.chargerSleepMinutes(from: output))
     }
 
+    func testReadsSystemSleepOverrideIndependentlyOfIdleTimerAndNetworkSettings() {
+        let output = """
+        System-wide power settings:
+         SleepDisabled        0
+        Currently in use:
+         networkoversleep     0
+         sleep                0 (sleep prevented by caffeinate)
+         tcpkeepalive         1
+        """
+
+        XCTAssertEqual(PowerStateParser.systemSleepDisabled(from: output), false)
+        XCTAssertEqual(
+            PowerStateParser.systemSleepDisabled(from: output.replacingOccurrences(of: "SleepDisabled        0", with: "SleepDisabled\t1")),
+            true
+        )
+    }
+
+    func testReportsMissingOrInvalidSystemSleepOverrideAsUnknown() {
+        XCTAssertNil(PowerStateParser.systemSleepDisabled(from: """
+        System-wide power settings:
+        Currently in use:
+         SleepDisabled 1
+        """))
+        XCTAssertNil(PowerStateParser.systemSleepDisabled(from: """
+        System-wide power settings:
+         SleepDisabled 2
+        """))
+    }
+
+    func testClosedLidToggleUsesSystemOverrideWithoutChangingChargerIdleTimer() {
+        XCTAssertEqual(SleepSetting.system.pmsetArguments(disabled: true), ["-a", "disablesleep", "1"])
+        XCTAssertEqual(SleepSetting.system.pmsetArguments(disabled: false), ["-a", "disablesleep", "0"])
+        XCTAssertEqual(SleepSetting.chargerIdle.pmsetArguments(disabled: true), ["-c", "sleep", "0"])
+        XCTAssertEqual(SleepSetting.chargerIdle.pmsetArguments(disabled: false), ["-c", "sleep", "1"])
+    }
+
     func testParsesSystemWideAssertionsAndCaffeinateOwners() {
         let output = """
         2026-07-17 16:53:53 -0700
