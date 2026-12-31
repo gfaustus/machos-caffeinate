@@ -2,6 +2,7 @@ import Foundation
 
 struct PowerState: Equatable {
     var chargerSleepMinutes: Int?
+    var systemSleepDisabled: Bool?
     var assertions: [String: Int]
     var caffeinateProcessIDs: Set<Int32>
 
@@ -31,6 +32,29 @@ struct PowerState: Equatable {
 }
 
 enum PowerStateParser {
+    static func systemSleepDisabled(from output: String) -> Bool? {
+        var isInSystemWideSection = false
+
+        for line in output.split(whereSeparator: \Character.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasSuffix(":") {
+                isInSystemWideSection = trimmed == "System-wide power settings:"
+                continue
+            }
+
+            guard isInSystemWideSection else { continue }
+            let fields = trimmed.split(whereSeparator: \Character.isWhitespace)
+            guard fields.count == 2, fields[0] == "SleepDisabled" else { continue }
+            switch fields[1] {
+            case "0": return false
+            case "1": return true
+            default: return nil
+            }
+        }
+
+        return nil
+    }
+
     static func chargerSleepMinutes(from output: String) -> Int? {
         var isInACPowerSection = false
 

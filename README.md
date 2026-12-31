@@ -15,6 +15,14 @@ KeepAlive is a native macOS menu-bar app for controlling and inspecting sleep pr
 
 The app does not store an authoritative active/inactive state. Its indicators are rebuilt from current `pmset` output. The child process reference is retained only so KeepAlive can stop the Caffeinate process it started.
 
+## Keep Wi-Fi connected with the lid closed
+
+Connect your Mac to the hotspot, then choose **Keep Awake With Lid Closed (Admin)** and approve the macOS prompt. This turns on the system sleep override on battery and charger so Wi-Fi can stay connected while the lid is closed. The checkmark reflects `SleepDisabled` from `pmset -g live`. Use this control for lid closure and the charger timer for idle sleep.
+
+The override persists when KeepAlive quits and increases battery use. Turn it off before putting the Mac in a bag or when you want normal sleep again. To restore normal sleep from Terminal, run `sudo pmset -a disablesleep 0`. Keep the hotspot active on the phone as well, since it controls its own connection policy.
+
+To check your setup, start `ping --apple-time -n -i 5 1.1.1.1` while connected to the hotspot. Close the lid for longer than your usual disconnect interval, then reopen it and check that replies continued at roughly five second intervals. Repeat on battery and charger if you use both.
+
 ## Build and install
 
 Requires macOS 13 or later and the Xcode command-line tools.
