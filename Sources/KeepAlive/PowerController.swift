@@ -18,9 +18,73 @@ enum CaffeinateFlag: String, CaseIterable {
     }
 }
 
+struct CaffeinateFlagSelection: Equatable {
+    static let defaultsKey = "caffeinateFlags"
+    static let defaultFlags: Set<CaffeinateFlag> = [.idleSystem]
+
+    private(set) var flags: Set<CaffeinateFlag>
+
+    init(flags: Set<CaffeinateFlag> = Self.defaultFlags) {
+        self.flags = flags
+    }
+
+    static func load(from defaults: UserDefaults) -> CaffeinateFlagSelection {
+        guard let stored = defaults.stringArray(forKey: defaultsKey) else {
+            return CaffeinateFlagSelection()
+        }
+        return CaffeinateFlagSelection(flags: Set(stored.compactMap(CaffeinateFlag.init(rawValue:))))
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(flags.map(\.rawValue).sorted(), forKey: Self.defaultsKey)
+    }
+
+    func contains(_ flag: CaffeinateFlag) -> Bool {
+        flags.contains(flag)
+    }
+
+    mutating func toggle(_ flag: CaffeinateFlag) {
+        if flags.contains(flag) {
+            flags.remove(flag)
+        } else {
+            flags.insert(flag)
+        }
+    }
+
+    // Both -d and -u keep the screen on, so display sleep needs both cleared.
+    var allowsDisplaySleep: Bool {
+        !flags.contains(.display) && !flags.contains(.userActive)
+    }
+
+    mutating func setAllowsDisplaySleep(_ allowed: Bool) {
+        if allowed {
+            flags.subtract([.display, .userActive])
+        } else {
+            flags.insert(.display)
+        }
+    }
+
+    func caffeinateArguments(for duration: KeepAliveDuration, waitingFor processID: Int32) -> [String] {
+        var arguments = flags.isEmpty
+            ? [CaffeinateFlag.idleSystem.rawValue]
+            : flags.map(\.rawValue).sorted()
+        if case .seconds(let seconds) = duration {
+            arguments += ["-t", String(seconds)]
+        }
+        return arguments + ["-w", String(processID)]
+    }
+}
+
 enum KeepAliveDuration: Equatable {
     case indefinite
     case seconds(Int)
+
+    /// The duration still left of a run that began at `start`, or nil once it has elapsed.
+    func remaining(since start: Date, now: Date = Date()) -> KeepAliveDuration? {
+        guard case .seconds(let seconds) = self else { return .indefinite }
+        let left = seconds - Int(now.timeIntervalSince(start).rounded(.down))
+        return left > 0 ? .seconds(left) : nil
+    }
 
     var title: String {
         switch self {
@@ -56,10 +120,17 @@ final class PowerController {
     private(set) var lastError: String?
     private(set) var sleepSettingError: String?
     private(set) var isChangingSleepSetting = false
-    private(set) var selectedFlags: Set<CaffeinateFlag> = [.display, .idleSystem]
+    private(set) var flagSelection: CaffeinateFlagSelection
 
+    private let defaults: UserDefaults
     private var refreshTimer: Timer?
     private var refreshInProgress = false
+    private var activeRun: (duration: KeepAliveDuration, start: Date)?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        flagSelection = CaffeinateFlagSelection.load(from: defaults)
+    }
 
     var appCaffeinateIsActive: Bool {
         guard let processIdentifier = caffeinateProcess?.processIdentifier else { return false }
@@ -111,12 +182,25 @@ final class PowerController {
     }
 
     func toggleFlag(_ flag: CaffeinateFlag) {
-        if selectedFlags.contains(flag) {
-            selectedFlags.remove(flag)
-        } else {
-            selectedFlags.insert(flag)
+        updateFlags { $0.toggle(flag) }
+    }
+
+    func setAllowsDisplaySleep(_ allowed: Bool) {
+        updateFlags { $0.setAllowsDisplaySleep(allowed) }
+    }
+
+    func sleepDisplayNow() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Self.run("/usr/bin/pmset", arguments: ["displaysleepnow"])
+            Task { @MainActor in
+                guard let self else { return }
+                if result.status != 0 {
+                    let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.lastError = detail.isEmpty ? "Unable to sleep the display." : detail
+                    self.onStateChange?()
+                }
+            }
         }
-        onStateChange?()
     }
 
     func startCaffeinate(for duration: KeepAliveDuration) {
@@ -124,21 +208,16 @@ final class PowerController {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
-
-        var arguments = selectedFlags.isEmpty
-            ? [CaffeinateFlag.idleSystem.rawValue]
-            : selectedFlags.sorted { $0.rawValue < $1.rawValue }.map(\CaffeinateFlag.rawValue)
-
-        if case .seconds(let seconds) = duration {
-            arguments += ["-t", String(seconds)]
-        }
-        arguments += ["-w", String(ProcessInfo.processInfo.processIdentifier)]
-        process.arguments = arguments
+        process.arguments = flagSelection.caffeinateArguments(
+            for: duration,
+            waitingFor: ProcessInfo.processInfo.processIdentifier
+        )
         process.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if self.caffeinateProcess === process {
                     self.caffeinateProcess = nil
+                    self.activeRun = nil
                 }
                 self.refresh()
             }
@@ -147,10 +226,12 @@ final class PowerController {
         do {
             try process.run()
             caffeinateProcess = process
+            activeRun = (duration, Date())
             lastError = nil
             refreshSoon()
         } catch {
             caffeinateProcess = nil
+            activeRun = nil
             lastError = "Unable to start caffeinate: \(error.localizedDescription)"
             onStateChange?()
         }
@@ -163,8 +244,23 @@ final class PowerController {
             process.terminate()
         }
         caffeinateProcess = nil
+        activeRun = nil
         if refreshAfterStopping {
             refreshSoon()
+        }
+    }
+
+    private func updateFlags(_ change: (inout CaffeinateFlagSelection) -> Void) {
+        change(&flagSelection)
+        flagSelection.save(to: defaults)
+
+        // Apply the new flags to a running session, keeping its remaining time.
+        if caffeinateProcess?.isRunning == true,
+           let run = activeRun,
+           let remaining = run.duration.remaining(since: run.start) {
+            startCaffeinate(for: remaining)
+        } else {
+            onStateChange?()
         }
     }
 

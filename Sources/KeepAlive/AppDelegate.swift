@@ -5,7 +5,7 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let controller = PowerController()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menu = NSMenu()
+    let menu = NSMenu()
     private var loginItemError: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ))
 
         menu.addItem(.separator())
+        menu.addItem(sectionHeader("Keep Awake"))
         menu.addItem(startMenuItem())
 
         let stopItem = item(title: "Stop This App's Caffeinate", symbol: "stop.fill", action: #selector(stopCaffeinate))
@@ -56,6 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(flagsMenuItem())
 
         menu.addItem(.separator())
+        menu.addItem(sectionHeader("Display"))
+        menu.addItem(allowDisplaySleepItem())
+        menu.addItem(item(title: "Sleep Display Now", symbol: "moon.fill", action: #selector(sleepDisplayNow)))
+
+        menu.addItem(.separator())
+        menu.addItem(sectionHeader("System Sleep (Admin)"))
         menu.addItem(chargerSleepActionItem())
         menu.addItem(closedLidActionItem())
 
@@ -129,11 +136,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let flagItem = NSMenuItem(title: flag.title, action: #selector(toggleFlag(_:)), keyEquivalent: "")
             flagItem.target = self
             flagItem.tag = index
-            flagItem.state = controller.selectedFlags.contains(flag) ? .on : .off
+            flagItem.state = controller.flagSelection.contains(flag) ? .on : .off
             submenu.addItem(flagItem)
         }
         parent.submenu = submenu
         return parent
+    }
+
+    private func allowDisplaySleepItem() -> NSMenuItem {
+        let allowed = controller.flagSelection.allowsDisplaySleep
+        let menuItem = item(title: "Allow Display Sleep", symbol: "display", action: #selector(toggleAllowDisplaySleep))
+        menuItem.state = allowed ? .on : .off
+        menuItem.toolTip = "Lets the screen sleep on its normal timer while Caffeinate keeps the Mac awake."
+        return menuItem
+    }
+
+    private func sectionHeader(_ title: String) -> NSMenuItem {
+        if #available(macOS 14.0, *) {
+            return NSMenuItem.sectionHeader(title: title)
+        }
+        let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        return header
     }
 
     private func chargerSleepActionItem() -> NSMenuItem {
@@ -221,6 +245,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleFlag(_ sender: NSMenuItem) {
         guard CaffeinateFlag.allCases.indices.contains(sender.tag) else { return }
         controller.toggleFlag(CaffeinateFlag.allCases[sender.tag])
+    }
+
+    @objc private func toggleAllowDisplaySleep() {
+        controller.setAllowsDisplaySleep(!controller.flagSelection.allowsDisplaySleep)
+    }
+
+    @objc private func sleepDisplayNow() {
+        controller.sleepDisplayNow()
     }
 
     @objc private func toggleChargerSleep() {

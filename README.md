@@ -6,6 +6,8 @@ KeepAlive is a native macOS menu-bar app for controlling and inspecting sleep pr
 
 - Runs `/usr/bin/caffeinate` with any combination of `-d`, `-i`, `-m`, `-s`, and `-u`.
 - Supports indefinite, 5/15/30 minute, and 1/2/4/8 hour durations.
+- Keeps the Mac awake while the display sleeps on its normal timer, and remembers your Caffeinate assertion choices between launches.
+- Turns the display off immediately with **Sleep Display Now** (`pmset displaysleepnow`).
 - Shows system-wide assertion status from `pmset -g assertions`, including Caffeinate processes started outside KeepAlive.
 - Distinguishes a Caffeinate process owned by KeepAlive from other active processes.
 - Shows the live charger sleep timer from `pmset -g custom`.
@@ -14,6 +16,18 @@ KeepAlive is a native macOS menu-bar app for controlling and inspecting sleep pr
 - Refreshes status every two seconds and whenever the menu opens or an action completes.
 
 The app does not store an authoritative active/inactive state. Its indicators are rebuilt from current `pmset` output. The child process reference is retained only so KeepAlive can stop the Caffeinate process it started.
+
+## Menu layout
+
+The menu is grouped into labelled sections:
+
+- **Keep Awake**: start or stop this app's Caffeinate session and choose its assertions.
+- **Display**: **Allow Display Sleep** and **Sleep Display Now**.
+- **System Sleep (Admin)**: the charger sleep timer and the lid closed override.
+
+## Let the display sleep while the Mac stays awake
+
+KeepAlive starts Caffeinate with `-i` by default, so the Mac stays awake and the display sleeps on its normal timer. **Allow Display Sleep** is checked in this mode. Uncheck it to add `-d` and keep the screen on as well. Checking it clears both `-d` and `-u`, since `-u` also wakes the display. Changes apply immediately to a running session and keep its remaining time. Choose **Sleep Display Now** to turn the screen off right away while your work keeps running.
 
 ## Keep Wi-Fi connected with the lid closed
 
